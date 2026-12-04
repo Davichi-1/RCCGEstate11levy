@@ -15,7 +15,7 @@ RUN python gen-security-headers.py \
 # ---- Stage 2: the final, small, non-root image ------------------------------
 # stable-alpine follows the current nginx stable release. For stricter builds,
 # pin this to a version tag or digest (Dependabot will propose updates).
-FROM nginxinc/nginx-unprivileged:stable-alpine
+FROM nginx/nginx-unprivileged:stable-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=headers /build/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY index.html config.js /usr/share/nginx/html/
