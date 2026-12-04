@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: levy
+  labels:
+    # Kubernetes itself rejects any pod that breaks the "restricted" security rules
+    pod-security.kubernetes.io/enforce: restricted

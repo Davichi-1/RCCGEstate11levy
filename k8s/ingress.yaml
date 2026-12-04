@@ -1,0 +1,22 @@
+# Optional: needs an ingress controller (ingress-nginx). For a quick demo,
+# use `kubectl port-forward` instead (see scripts/demo.sh).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: levy
+  namespace: levy
+  annotations:
+    nginx.ingress.kubernetes.io/limit-rps: "20"   # basic rate limit per client IP
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: levy.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: levy
+                port:
+                  name: http
