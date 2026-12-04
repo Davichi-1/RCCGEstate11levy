@@ -1,0 +1,10 @@
+# Keep DevOps files out of the public Vercel site
+Dockerfile
+.dockerignore
+docker-compose.yml
+nginx.conf
+k8s
+scripts
+tools
+DEVOPS.md
+.github

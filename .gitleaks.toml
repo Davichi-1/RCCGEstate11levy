@@ -1,0 +1,8 @@
+title = "levy portal gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "The Supabase publishable key is public by design (it ships to every browser)"
+regexes = ['''sb_publishable_[A-Za-z0-9_\-]+''']

@@ -1,0 +1,15 @@
+# Run locally:  docker compose up --build   then open http://localhost:8080
+services:
+  levy:
+    build: .
+    ports:
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

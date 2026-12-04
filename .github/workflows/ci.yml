@@ -1,0 +1,132 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: rccgestate11levy
+
+jobs:
+  # 1) Is there a password or key in the code?
+  secrets-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 2) Build, scan, deploy to a throwaway cluster, test, then publish
+  build-test:
+    needs: secrets-scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name (must be lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: levy:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Trivy was compromised in March 2026. v0.69.3 is a known-safe release.
+      - name: Scan image for critical vulnerabilities (Trivy 0.69.3)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            ghcr.io/aquasecurity/trivy:0.69.3 image \
+            --exit-code 1 --severity CRITICAL --ignore-unfixed --no-progress levy:ci
+
+      - name: Create a throwaway Kubernetes cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: levy-ci
+
+      - name: Deploy to the cluster and smoke test
+        run: |
+          kind load docker-image levy:ci --name levy-ci
+          kubectl apply -f k8s/namespace.yaml
+          sed 's#image: .*#image: levy:ci#' k8s/deployment.yaml | kubectl apply -f -
+          kubectl apply -f k8s/service.yaml
+          kubectl apply --dry-run=server -f k8s/hpa.yaml -f k8s/ingress.yaml
+          kubectl -n levy rollout status deployment/levy --timeout=180s
+          kubectl -n levy port-forward svc/levy 8080:80 > /dev/null 2>&1 &
+          sleep 5
+          curl -fsS http://127.0.0.1:8080/healthz
+          curl -fsSI http://127.0.0.1:8080/ | tee headers.txt
+          grep -qi '^content-security-policy' headers.txt
+          grep -qi '^x-frame-options: DENY' headers.txt
+          grep -qi '^strict-transport-security' headers.txt
+          if grep -qi '^server: nginx/' headers.txt; then echo "nginx version is exposed"; exit 1; fi
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+
+  # 3) Optional: deploy to your real cluster (turn on later, see DEVOPS.md)
+  deploy:
+    needs: build-test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Connect to the cluster
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+        run: |
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG_B64" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+
+      - name: Rolling update, with automatic rollback if it fails
+        run: |
+          kubectl apply -f k8s/namespace.yaml -f k8s/service.yaml -f k8s/hpa.yaml
+          sed "s#image: .*#image: ${IMAGE}:${GITHUB_SHA}#" k8s/deployment.yaml | kubectl apply -f -
+          kubectl -n levy rollout status deployment/levy --timeout=180s || {
+            echo "Rollout failed, rolling back"
+            kubectl -n levy rollout undo deployment/levy
+            exit 1
+          }
