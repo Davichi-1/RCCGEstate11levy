@@ -3,7 +3,7 @@
 # ---- Stage 1: build the security headers -----------------------------------
 # The Content-Security-Policy needs a hash of every inline script. We compute
 # the hashes from the real index.html, so the policy can never go stale.
-FROM python:3.12-alpine AS headers
+FROM python:3.15-alpine AS headers
 WORKDIR /build
 ARG CSP_MODE=report-only
 COPY tools/gen-security-headers.py ./
